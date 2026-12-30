@@ -40,6 +40,7 @@
 #include "PacketFilter.h"
 #include "BatteryGate.h"
 #include "FleetManager.h"
+#include "CastorManager.h"   // Castor shared blocklist
 #include "ChatBot.h"
 #include "MeshClockSync.h"
 #include "Radio2.h"
@@ -132,6 +133,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   FilterRules filter;
   BatteryGate battGate;
   FleetManager fleet;
+  CastorManager castor;   // Castor shared blocklist
   ChatBot bot;
   MeshClockSync meshClock;
   OtaUpdate ota;
@@ -253,6 +255,9 @@ protected:
                         uint32_t delay_millis, uint8_t path_hash_size);
 
 public:
+  // Castor strict matching: neighbour repeaters with ids starting with
+  // prefix[0..len); if exactly one, its first 3 id bytes go to id_out.
+  int castorNeighbourMatch(const uint8_t* prefix, uint8_t len, uint8_t id_out[3]) const;
   // Boot-time OTA verdict, called from setup() before the radio and mesh start.
   void otaEarlyBootCheck(FILESYSTEM* fs, mesh::MainBoard* board) {
     ota.earlyBootCheck(fs, board);

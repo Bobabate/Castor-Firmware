@@ -1,0 +1,38 @@
+# Castor: builds only the Heltec repeater targets used for Castor testing.
+# Runs only when started by hand or when a castor-* tag is pushed, to save build minutes.
+name: Castor build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'castor-*'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - Heltec_v3_repeater      # Heltec V3
+          - heltec_v4_repeater      # Heltec V4 / V4.3 / V4-R2
+          - heltec_v4_r8_repeater   # Heltec V4-R8
+    steps:
+      - name: Clone repo
+        uses: actions/checkout@v6
+
+      - name: Set up build environment
+        uses: ./.github/actions/setup-build-environment
+
+      - name: Build firmware
+        env:
+          FIRMWARE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('castor-dev-{0}', github.sha) }}
+        run: /usr/bin/env bash build.sh build-firmware ${{ matrix.target }}
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: out
+          retention-days: 14

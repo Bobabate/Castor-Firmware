@@ -602,7 +602,10 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
   // only when a filter subfeature is active; with everything off nothing
   // about the receive path is spent on it (the value would never be read).
   const uint32_t filter_air_ms = filter.needsAirtime() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
-  if (filter.checkPacket(packet, millis(), recv_pkt_region, filter_air_ms) == FILTER_ACT_DROP) return false;   // packet filter rules + advert rate limiter
+  const uint8_t pkt_verdict = filter.checkPacket(packet, millis(), recv_pkt_region, filter_air_ms);
+  if (pkt_verdict == FILTER_ACT_DROP) return false;   // packet filter rules + advert rate limiter
+  // Castor repeater block (first hop); the operator's own forward rule wins.
+  if (!castor.checkForward(packet, pkt_verdict == FILTER_ACT_FORWARD)) return false;
   if (_prefs.disable_fwd) return false;
   if (packet->isRouteFlood()
       && mesh::isFloodHopLimitExceeded(packet, _prefs.flood_max, _prefs.flood_max_unscoped, _prefs.flood_max_advert)) {
@@ -644,6 +647,7 @@ int MyMesh::searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel channel
   int n = filter.searchChannelsByHash(hash, channels, max_matches);
   if (n < max_matches) n += fleet.appendChannelByHash(hash, channels, max_matches, n);
   if (n < max_matches) n += bot.appendChannelByHash(hash, channels, max_matches, n);
+  if (n < max_matches) n += castor.appendChannelByHash(hash, channels, max_matches, n);
   return n;
 }
 
@@ -666,12 +670,20 @@ void MyMesh::onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mesh::Gro
   if (battGate.isSuspended()) return;
 
   const uint32_t filter_air_ms = filter.needsAirtime() ? _radio->getEstAirtimeFor(packet->getRawLength()) : 0;
-  const bool filter_dropped =
-      filter.checkContent(packet, type, channel, data, len, recv_pkt_region, filter_air_ms)
-      == FILTER_ACT_DROP;
+  const uint8_t filter_verdict =
+      filter.checkContent(packet, type, channel, data, len, recv_pkt_region, filter_air_ms);
+  bool filter_dropped = (filter_verdict == FILTER_ACT_DROP);
   if (filter_dropped) {
     MESH_DEBUG_PRINTLN("filter: dropping group packet by content rule");
     packet->markDoNotRetransmit();
+  }
+  // Castor: consumes snapshots on its channel and applies name blocks. The
+  // operator's own filter runs first: an explicit forward rule wins.
+  if (!filter_dropped
+      && castor.onGroupData(packet, type, channel, data, len, filter_verdict == FILTER_ACT_FORWARD)) {
+    MESH_DEBUG_PRINTLN("castor: dropping group packet by name block");
+    packet->markDoNotRetransmit();
+    filter_dropped = true;
   }
 
   // Below the battery gate and after the filter verdict: a suspended node
@@ -1359,6 +1371,67 @@ static uint32_t botJitter(void* ctx) {
   return m->getRNG()->nextInt(BOT_REPLY_DELAY_MIN_MS, BOT_REPLY_DELAY_MAX_MS);
 }
 
+// Peer catch-up is zero-hop. The original publisher packet still uses ordinary
+// flooding; a neighbour asks a holder for its cached signed snapshot.
+static bool castorSend(void* ctx, const uint8_t* secret, uint8_t hash,
+                       uint16_t data_type, const uint8_t* data, uint8_t len) {
+  if (len > CASTOR_MAX_SNAPSHOT) return false;
+  MyMesh* m = (MyMesh*)ctx;
+  mesh::GroupChannel chan;
+  memset(&chan, 0, sizeof(chan));
+  chan.hash[0] = hash;
+  memcpy(chan.secret, secret, sizeof(chan.secret));
+  // Group encryption is deterministic (AES-ECB, no IV) and the packet hash
+  // covers only the payload. Without a nonce, every repeater's seq-0 request
+  // is the same packet, and a peer that sent one itself discards the others
+  // as already seen. Random bytes after the declared length make each send
+  // unique; receivers already ignore bytes past the declared length.
+  uint8_t msg[3 + CASTOR_MAX_SNAPSHOT + 4];
+  msg[0] = (uint8_t)data_type;
+  msg[1] = (uint8_t)(data_type >> 8);
+  msg[2] = len;
+  memcpy(msg + 3, data, len);
+  int total = 3 + len;
+  if (total + 4 + 1 + 15 <= MAX_PACKET_PAYLOAD) {
+    m->getRNG()->random(msg + total, 4);
+    total += 4;
+  }
+  mesh::Packet* pkt = m->createGroupDatagram(PAYLOAD_TYPE_GRP_DATA, chan, msg, total);
+  if (!pkt) return false;
+  m->sendZeroHop(pkt);
+  return true;
+}
+
+static uint32_t castorClock(void* ctx) {
+  return ((MyMesh*)ctx)->getRTCClock()->getCurrentTime();
+}
+
+static uint32_t castorJitter(void* ctx) {
+  return ((MyMesh*)ctx)->getRNG()->nextInt(1000, 5000);
+}
+
+// Castor strict matching: count neighbour repeaters (heard by zero-hop advert)
+// whose id starts with `prefix`. If exactly one, return its 3-byte id.
+int MyMesh::castorNeighbourMatch(const uint8_t* prefix, uint8_t len, uint8_t id_out[3]) const {
+#if MAX_NEIGHBOURS
+  int n = 0;
+  for (int i = 0; i < MAX_NEIGHBOURS; i++) {
+    const NeighbourInfo& nb = neighbours[i];
+    if (nb.heard_timestamp == 0) continue;
+    if (memcmp(nb.id.pub_key, prefix, len) != 0) continue;
+    if (++n == 1) memcpy(id_out, nb.id.pub_key, 3);
+  }
+  return n;
+#else
+  (void)prefix; (void)len; (void)id_out;
+  return 0;
+#endif
+}
+
+static int castorNeighbours(void* ctx, const uint8_t* prefix, uint8_t len, uint8_t id_out[3]) {
+  return ((const MyMesh*)ctx)->castorNeighbourMatch(prefix, len, id_out);
+}
+
 // Announce battery-gate transitions on the fleet channel: one packet per
 // suspend/resume, as an ordinary "<name>: BATT ..." group text. sendAlert
 // enforces "fleet on + channel set", so no policy lives here.
@@ -1414,6 +1487,7 @@ void MyMesh::begin(FILESYSTEM *fs) {
   fleet.setNameProvider(fleetNodeName, this);
   fleet.setSender(fleetReplySend, this);
   bot.wire(this, botSend, botJitter);
+  castor.wire(this, castorSend, castorClock, castorJitter, castorNeighbours);
   meshClock.setClockFn(meshClockSet, this);
 #ifdef WITH_MQTT_OBSERVER
   fork.addFeature(FORK_FIELD_MQTT, mqttObserver);
@@ -1421,6 +1495,7 @@ void MyMesh::begin(FILESYSTEM *fs) {
   // Unified store: loads /fork_cfg, or imports the legacy per-feature
   // files once and writes the unified file (see ForkConfig.h).
   fork.begin(fs);
+  castor.begin(fs);   // Castor shared blocklist (own file: /castor)
   ota.begin(fs, &battGate, &board, FIRMWARE_VERSION, getRNG());
   ota.setSender(otaSend, this);
   wifiOps.begin(&ota);
@@ -1835,6 +1910,10 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     const char* sub = command + 5;
     while (*sub == ' ') sub++;
     fleetCLI(fleet, sub, reply);
+  } else if (memcmp(command, "castor", 6) == 0 && (command[6] == ' ' || command[6] == 0)) {
+    const char* sub = command + 6;
+    while (*sub == ' ') sub++;
+    castor.handleCLI(sub, reply);
   } else if (memcmp(command, "bot", 3) == 0 && (command[3] == ' ' || command[3] == 0)) {
     const char* sub = command + 3;
     while (*sub == ' ') sub++;
@@ -2063,6 +2142,7 @@ void MyMesh::loop() {
   // is evaluating a packet; handleCommand(0, ...) gives a script line the same
   // dispatch and privilege as the serial console). Also sends due ack replies.
   fleet.loop(_fs);
+  castor.loop();
   fleet.runScripts(execCliLine, this);
 
   // update uptime
