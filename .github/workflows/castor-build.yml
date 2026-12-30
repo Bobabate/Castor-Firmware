@@ -1,9 +1,14 @@
-# Castor: builds only the Heltec repeater targets used for Castor testing.
+# Castor repeater builds for the supported board set.
 # Runs only when started by hand or when a castor-* tag is pushed, to save build minutes.
 name: Castor build
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Firmware version (for example, castor-v0.4.0)
+        required: false
+        type: string
   push:
     tags:
       - 'castor-*'
@@ -17,7 +22,16 @@ jobs:
         target:
           - Heltec_v3_repeater      # Heltec V3
           - heltec_v4_repeater      # Heltec V4 / V4.3 / V4-R2
+          - heltec_v4_expansionkit_repeater
+          - heltec_v4_tft_repeater
           - heltec_v4_r8_repeater   # Heltec V4-R8
+          - heltec_v4_r8_tft_repeater
+          - Heltec_t114_repeater
+          - Heltec_t114_without_display_repeater
+          - SenseCap_Solar_repeater # P1 / P1 Pro
+          - ThinkNode_M6_repeater
+          - RAK_3401_repeater       # 1W
+          - RAK_4631_repeater       # WisMesh Repeater Mini V1
     steps:
       - name: Clone repo
         uses: actions/checkout@v6
@@ -27,8 +41,17 @@ jobs:
 
       - name: Build firmware
         env:
-          FIRMWARE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('castor-dev-{0}', github.sha) }}
+          FIRMWARE_VERSION: ${{ inputs.version || (github.ref_type == 'tag' && github.ref_name) || format('castor-dev-{0}', github.sha) }}
         run: /usr/bin/env bash build.sh build-firmware ${{ matrix.target }}
+
+      - name: Verify and checksum firmware
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(out/*)
+          test "${#files[@]}" -eq 2
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" > out/SHA256SUMS.txt
 
       - name: Upload firmware
         uses: actions/upload-artifact@v7
