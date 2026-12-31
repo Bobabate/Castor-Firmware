@@ -11,27 +11,116 @@ holding the channel key alone cannot create or change rules.
 
 Everything else is Huebert's repeater-filter firmware, unchanged.
 
-## Install
+## What it does, in plain words
 
-Builds are produced by GitHub Actions (`.github/workflows/castor-build.yml`)
-for:
+- A list maintainer keeps a short list of spammer **names** and the
+  **repeaters** spammers use to get onto the mesh.
+- That list is sent out, signed, on a private Castor radio channel. Castor
+  repeaters check the signature, then use the list. Nobody else can forge one.
+- In **watch** mode (the default) the repeater only notes what it would have
+  blocked. In **on** mode it stops relaying those messages.
+- Every block has an end time and disappears on its own. If the maintainer
+  stops sending, the list empties itself.
+- Your own filter rules always come first, and you can switch Castor off at
+  any time.
 
-| Target | Board |
-|---|---|
-| `Heltec_v3_repeater` | Heltec V3 |
-| `heltec_v4_repeater` | Heltec V4 / V4.3 / V4-R2 |
-| `heltec_v4_r8_repeater` | Heltec V4-R8 |
+## Setup, step by step
 
-Install the matching `.bin` with the usual Wi-Fi OTA (`start ota`) or the
-merged image over USB. Then set the Castor channel key you were given:
+### 1. Download the right file
 
-```
-castor key <32 hex characters>
+Open the [latest release](https://github.com/Bobabate/Castor-Firmware/releases/latest)
+and find your board in the [board list](#board-list). Each board has two kinds of file:
+
+| Board type | File to use for a normal update | File for a fresh / full flash |
+|---|---|---|
+| ESP32 boards (Heltec V3, Heltec V4 family) | `<board>-v….bin` | `<board>-v…-merged.bin` |
+| nRF52 boards (T114, RAK, SenseCAP, ThinkNode) | `<board>-v….uf2` (drag and drop) | `.zip` (Bluetooth DFU / OTA) |
+
+The normal update keeps your repeater's name, identity, radio settings and
+filter rules.
+
+### 2. Install it
+
+Use whatever method you normally use to update this repeater, for example:
+
+- **ESP32 (Heltec):** Wi-Fi update with `start ota` and upload the regular
+  `.bin`, or flash the `-merged.bin` over USB with a web or desktop flasher.
+- **nRF52:** double-tap reset so the board shows up as a USB drive, then copy
+  the `.uf2` onto it. Or send the `.zip` with a Bluetooth DFU app.
+
+Coming from stock MeshCore or Huebert's firmware is fine: these boards keep
+their settings on a normal update.
+
+### 3. Check your normal settings
+
+Make sure the radio preset, region, name and admin password are what you
+expect. Castor does not change any of them.
+
+### 4. Join the Castor channel
+
+Get the Castor channel key from the list maintainer (it is shared privately).
+In the repeater's command line (USB serial, or remote admin from the app):
+
+```text
+castor key <32 or 64 hex characters>
 castor status
+castor peer
 ```
 
-A new repeater starts in **watch** mode: it records what it would block but
-forwards everything.
+- `castor status` should show `chan set`.
+- `castor peer` should show `clock yes`. If not, set the repeater's clock the
+  way you normally do or use [mesh clock sync](./MESHCLOCK.md). **Without the
+  right time the repeater cannot accept a list.**
+
+### 5. Get the list
+
+Run `castor sync` to ask a nearby Castor repeater for the current list, or
+wait for the next broadcast (at most a few hours). Then:
+
+- `castor status` shows `rx ok` and a number of names and repeaters.
+- `castor list` shows the active entries and how many hours each has left.
+
+### 6. Watch first, then turn it on
+
+New installs start in **watch** mode: everything is still relayed. Give it a
+few days and use `castor last` to see what it would have blocked. When you're
+comfortable:
+
+```text
+castor on
+```
+
+To go back: `castor watch` (observe only) or `castor off` (ignore Castor).
+
+### Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| `castor status` shows `chan none` | Enter the key again with `castor key` |
+| `castor peer` says `clock no` | Set the clock, then `castor sync` |
+| `rx ok 0` after several hours | Check the key with the maintainer; make sure another Castor repeater or the maintainer's radio is in range |
+| A real person is being blocked | `castor watch` stops blocking at once; tell the list maintainer. Your own `action=forward` filter rule also overrides Castor |
+
+### Board list
+
+Choose the filename prefix that matches your board:
+
+| Board | Release filename prefix |
+|---|---|
+| SenseCAP Solar Node P1 / P1 Pro | `SenseCap_Solar_repeater` |
+| ThinkNode M6 | `ThinkNode_M6_repeater` |
+| Heltec V3 | `Heltec_v3_repeater` |
+| Heltec V4 OLED / screenless, same radio PCB | `heltec_v4_repeater` |
+| Heltec V4 expansion kit | `heltec_v4_expansionkit_repeater` |
+| Heltec V4 TFT | `heltec_v4_tft_repeater` |
+| Heltec V4-R8 OLED | `heltec_v4_r8_repeater` |
+| Heltec V4-R8 TFT | `heltec_v4_r8_tft_repeater` |
+| Heltec T114 with display | `Heltec_t114_repeater` |
+| Heltec T114 without display | `Heltec_t114_without_display_repeater` |
+| RAK 1W (RAK3401) | `RAK_3401_repeater` |
+| Original WisMesh Repeater Mini V1 (RAK4631) | `RAK_4631_repeater` |
+
+The shared P1/P1 Pro image and screenless V4 mapping have not been bench-tested.
 
 ## Commands
 

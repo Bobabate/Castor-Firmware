@@ -1,4 +1,62 @@
-# MeshCore: Remote-Configurable Repeater Firmware
+# Castor Firmware
+
+**Castor is MeshCore repeater firmware that helps the community block spam
+together.** It is built on
+[Huebert's repeater-filter firmware](https://github.com/jhuebert/MeshCore)
+and adds one feature on top: a shared, automatically updated block list.
+
+- 📥 **[Download the latest release](https://github.com/Bobabate/Castor-Firmware/releases/latest)**
+- 📖 **[Setup guide and commands: CASTOR.md](./CASTOR.md)**
+
+## What Castor adds
+
+Right now every repeater operator has to spot spammers and type filter rules
+by hand, and by the time they do the spammer has changed names. Castor fixes
+that:
+
+- **One shared list.** A list maintainer keeps a short list of spammer
+  names and the repeaters they use to get onto the mesh, and sends it out over
+  a private Castor radio channel. Every Castor repeater picks it up on its own.
+- **Signed, so it can't be faked.** Each list is digitally signed. The
+  repeater checks the signature against a key built into the firmware, so
+  knowing the channel key is not enough to create or change blocks.
+- **Blocks expire by themselves.** Every entry has an end time. If the list
+  stops being refreshed, it empties itself. Nothing is permanent.
+- **Repeaters catch each other up.** A repeater that was off or just
+  installed asks a nearby Castor repeater for the current list, so it doesn't
+  have to wait for the next broadcast.
+- **The operator stays in charge.** New installs start in **watch** mode
+  (they only note what they *would* block). You decide when to switch blocking
+  on, your own filter rules always win, and you can turn Castor off at any
+  time.
+- **Light on the air.** The whole list fits in a single small packet.
+  Repeaters never send list traffic of their own except a short request to a
+  direct neighbour when they need to catch up. Firmware is never sent over
+  the radio.
+
+Everything else (packet filter, battery gate, power saving, fleet tools, OTA)
+is Huebert's firmware, unchanged and described below.
+
+### Quick start
+
+1. Download the file for your board from the
+   [release page](https://github.com/Bobabate/Castor-Firmware/releases/latest)
+   and install it the way you normally update your repeater.
+2. In the repeater's command line, enter the Castor channel key you got from
+   the list maintainer: `castor key <key>`
+3. Check it with `castor status`, then leave it in watch mode for a while and
+   look at `castor last` to see what it would have blocked.
+4. When you're happy, turn blocking on with `castor on`.
+
+Full step-by-step instructions, the board list and every command are in
+**[CASTOR.md](./CASTOR.md)**.
+
+---
+
+# About the base firmware
+
+*The rest of this page is from Huebert's repeater-filter fork, which Castor is
+built on.*
 
 This is a feature fork of [MeshCore](https://github.com/meshcore-dev/MeshCore).
 It tracks upstream `main` releases and adds packet filter, repeater management, power,
@@ -8,7 +66,7 @@ see the
 [upstream README](https://github.com/meshcore-dev/MeshCore#readme) for the
 general project, hardware support, and getting-started guide.
 
-## What this fork adds
+## What the base firmware adds
 
 ### 📡 Packet filter
 
