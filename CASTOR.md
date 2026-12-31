@@ -72,7 +72,28 @@ castor peer
   way you normally do or use [mesh clock sync](./MESHCLOCK.md). **Without the
   right time the repeater cannot accept a list.**
 
-### 5. Get the list
+### 5. Add your other channels (optional, recommended)
+
+Name blocks only work on channels the repeater can read. **Public** is read
+automatically. For any other channel spammers use, add it to the repeater's
+channel store with the base firmware's `filter chan add` command:
+
+```text
+filter chan add #toronto
+filter chan add myclub <32 or 64 hex characters>
+filter chan list
+```
+
+- **Hashtag channels** (`#name`) need no key: it comes from the name.
+- **Private channels** need their key (the same one your app uses for that
+  channel).
+- `filter chan list` shows what's stored; `filter chan del <name>` removes one.
+  The store holds up to 32 channels.
+
+Repeater blocks don't need this: they work on all traffic, readable or not.
+See [FILTER.md](./FILTER.md) for more on the channel store.
+
+### 6. Get the list
 
 Run `castor sync` to ask a nearby Castor repeater for the current list, or
 wait for the next broadcast (at most a few hours). Then:
@@ -80,7 +101,7 @@ wait for the next broadcast (at most a few hours). Then:
 - `castor status` shows `rx ok` and a number of names and repeaters.
 - `castor list` shows the active entries and how many hours each has left.
 
-### 6. Watch first, then turn it on
+### 7. Watch first, then turn it on
 
 New installs start in **watch** mode: everything is still relayed. Give it a
 few days and use `castor last` to see what it would have blocked. When you're

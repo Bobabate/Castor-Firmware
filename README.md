@@ -46,7 +46,10 @@ is Huebert's firmware, unchanged and described below.
    the list maintainer: `castor key <key>`
 3. Check it with `castor status`, then leave it in watch mode for a while and
    look at `castor last` to see what it would have blocked.
-4. When you're happy, turn blocking on with `castor on`.
+4. Add any channels besides Public that you want name blocks to cover:
+   `filter chan add #channelname` (hashtag channels) or
+   `filter chan add <name> <key>` (private channels). Public is automatic.
+5. When you're happy, turn blocking on with `castor on`.
 
 Full step-by-step instructions, the board list and every command are in
 **[CASTOR.md](./CASTOR.md)**.
